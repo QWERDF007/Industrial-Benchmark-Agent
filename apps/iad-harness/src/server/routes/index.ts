@@ -1,6 +1,7 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
 import fs from "node:fs";
 import fsp from "node:fs/promises";
+import {pipeline} from 'node:stream/promises';
 import { PythonBridge } from "../python-bridge/index.js";
 import { ImageHttpQueries } from '../images/http.js';
 import {ConsistencyHttpQueries} from '../consistency/http.js';
@@ -264,11 +265,13 @@ export function createIadHttpHandler(bridge: PythonBridge) {
       if (auditResults && method === 'GET') {
         const args = { ...query, run_id: decodeURIComponent(auditResults[1]) };
         if (auditResults[2] === 'export') {
-          const output = await bridge.execute<{filename: string; html: string}>('audit_job_export', args);
+          const output = await bridge.execute<{filename: string; path: string}>('audit_job_export', args);
+          const stat = await fsp.stat(output.path);
           res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8',
+            'Content-Length': stat.size,
             'Content-Disposition': `attachment; filename*=UTF-8''${encodeURIComponent(output.filename)}`,
             'Cache-Control': 'no-store' });
-          res.end(output.html);
+          await pipeline(fs.createReadStream(output.path),res);
           return;
         }
         return await call(auditResults[2] === 'samples' ? 'audit_job_samples' : 'audit_job_report', args);
@@ -310,6 +313,7 @@ export function createIadHttpHandler(bridge: PythonBridge) {
       if (report && method === "GET") return await call("report_get", { ...query, task_id: decodeURIComponent(report[1]) });
       sendJson(res, 404, { error: { message: `No route for ${method} ${pathname}` } });
     } catch (error: unknown) {
+      if(res.headersSent){res.destroy();return;}
       const err = error as Error & { code?: string; statusCode?: number; details?: { status_code?: number } };
       const status = err.details?.status_code || err.statusCode || (error instanceof SyntaxError ? 400 : 500);
       sendJson(res, status, { error: { ...(err.code ? { code: err.code } : {}), message: err.message } });

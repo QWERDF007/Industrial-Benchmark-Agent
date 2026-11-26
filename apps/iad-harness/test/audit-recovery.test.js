@@ -75,8 +75,8 @@ test('killing the audit owner after a committed image preserves its final and re
   assert.ok((await runtime.host.exportJsonl(committed.sample.session_id)).startsWith(committed.jsonl));
   const report=await runtime.bridge.execute('audit_job_report',{run_id:committed.run_id});assert.equal(report.audited_samples,2);
   const html=await runtime.bridge.execute('audit_job_export',{run_id:committed.run_id});
-  assert.ok(html.html.includes('完成范围可用于视觉探索'));
-  assert.ok(!html.html.includes('首图独立观察'));assert.ok(!html.html.includes('次图独立观察'));
+  assert.ok((await fs.readFile(html.path,'utf8')).includes('完成范围可用于视觉探索'));
+  assert.ok(!(await fs.readFile(html.path,'utf8')).includes('首图独立观察'));assert.ok(!(await fs.readFile(html.path,'utf8')).includes('次图独立观察'));
   assert.deepEqual(samples.map(sample=>sample.result.analysis).sort(),['次图独立观察。','首图独立观察。'].sort());
   assert.deepEqual(await runtime.bridge.execute('audit_job_export',{run_id:committed.run_id}),html);
 });

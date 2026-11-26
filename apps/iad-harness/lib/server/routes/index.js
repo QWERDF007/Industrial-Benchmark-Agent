@@ -1,5 +1,6 @@
 import fs from "node:fs";
 import fsp from "node:fs/promises";
+import { pipeline } from 'node:stream/promises';
 import { ImageHttpQueries } from '../images/http.js';
 import { ConsistencyHttpQueries } from '../consistency/http.js';
 function sendJson(res, statusCode, data) {
@@ -350,10 +351,12 @@ export function createIadHttpHandler(bridge) {
                 const args = { ...query, run_id: decodeURIComponent(auditResults[1]) };
                 if (auditResults[2] === 'export') {
                     const output = await bridge.execute('audit_job_export', args);
+                    const stat = await fsp.stat(output.path);
                     res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8',
+                        'Content-Length': stat.size,
                         'Content-Disposition': `attachment; filename*=UTF-8''${encodeURIComponent(output.filename)}`,
                         'Cache-Control': 'no-store' });
-                    res.end(output.html);
+                    await pipeline(fs.createReadStream(output.path), res);
                     return;
                 }
                 return await call(auditResults[2] === 'samples' ? 'audit_job_samples' : 'audit_job_report', args);
@@ -413,6 +416,10 @@ export function createIadHttpHandler(bridge) {
             sendJson(res, 404, { error: { message: `No route for ${method} ${pathname}` } });
         }
         catch (error) {
+            if (res.headersSent) {
+                res.destroy();
+                return;
+            }
             const err = error;
             const status = err.details?.status_code || err.statusCode || (error instanceof SyntaxError ? 400 : 500);
             sendJson(res, status, { error: { ...(err.code ? { code: err.code } : {}), message: err.message } });

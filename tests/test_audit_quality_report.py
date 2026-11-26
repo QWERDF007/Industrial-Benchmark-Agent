@@ -1,3 +1,4 @@
+from pathlib import Path
 from uuid import uuid4
 
 import pytest
@@ -147,7 +148,7 @@ def test_recalculate_updates_completed_report_and_export_from_frozen_observation
     assert view.conclusion == original_report.conclusion
     assert view.report_cases == original_report.report_cases
     assert view.evidence_groups.keys() == original_report.evidence_groups.keys()
-    exported = AuditQueries(jobs.db).export(run_id)['html']
+    exported = Path(AuditQueries(jobs.db).export(run_id)['path']).read_text()
     payload = json.loads(exported.split('<script id="audit-report-data" type="application/json">')[1].split('</script>')[0])
     assert payload['report']['quality_score'] == score.model_dump(mode='json')
     assert [sample.model_dump_json() for sample in jobs.samples(run_id)] == originals

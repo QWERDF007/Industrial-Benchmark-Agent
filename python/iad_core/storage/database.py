@@ -16,6 +16,7 @@ from sqlalchemy.pool import QueuePool, PoolProxiedConnection
 from iad_core.storage.schema import initialize_schema
 from iad_core.storage.call_payloads import CallPayloads
 from iad_core.storage.job_artifacts import JobArtifacts
+from iad_core.storage.report_artifacts import ReportArtifacts
 from iad_core.storage.schema_revision import SchemaRevision
 
 
@@ -28,6 +29,7 @@ class Database:
         self.db_path = db_path
         self.call_payloads = CallPayloads(db_path)
         self.job_artifacts = JobArtifacts(db_path)
+        self.report_artifacts = ReportArtifacts(db_path)
         os.makedirs(os.path.dirname(os.path.abspath(db_path)), exist_ok=True)
         self._pool: QueuePool | None = QueuePool(partial(self._connect, db_path))
         self._release_pool = finalize(self, self._pool.dispose)
@@ -100,23 +102,30 @@ class Database:
     def backup(self, destination: str) -> None:
         target = Path(destination).resolve()
         payloads = CallPayloads(str(target)).root
+        reports = ReportArtifacts(str(target)).root
         target.parent.mkdir(parents=True, exist_ok=True)
-        with FileLock(str(target) + '.backup.lock'), self.call_payloads.reading():
-            if target.exists() or payloads.exists():
+        with FileLock(str(target) + '.backup.lock'), self.call_payloads.reading(), self.report_artifacts.lock:
+            if target.exists() or payloads.exists() or reports.exists():
                 raise FileExistsError('备份目标已存在')
             with tempfile.TemporaryDirectory(dir=target.parent) as directory:
                 snapshot = Path(directory) / target.name
                 with self.connection() as source, sqlite3.connect(snapshot) as copy:
                     source.backup(copy)
-                copied_payloads = CallPayloads(str(snapshot)).root
-                if self.call_payloads.root.exists():
-                    self.call_payloads.copy_to(CallPayloads(str(snapshot)))
-                    os.rename(copied_payloads, payloads)
                 try:
+                    copied_payloads = CallPayloads(str(snapshot)).root
+                    if self.call_payloads.root.exists():
+                        self.call_payloads.copy_to(CallPayloads(str(snapshot)))
+                        os.rename(copied_payloads, payloads)
+                    self.report_artifacts.copy_to(ReportArtifacts(str(snapshot)))
+                    copied_reports = ReportArtifacts(str(snapshot)).root
+                    if copied_reports.exists():
+                        os.rename(copied_reports, reports)
                     os.rename(snapshot, target)
                     CallPayloads._sync_directory(target.parent)
                 except BaseException:
                     target.unlink(missing_ok=True)
                     if payloads.exists():
                         shutil.rmtree(payloads)
+                    if reports.exists():
+                        shutil.rmtree(reports)
                     raise

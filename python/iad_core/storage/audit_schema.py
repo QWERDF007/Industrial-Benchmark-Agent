@@ -4,7 +4,7 @@ from sqlite3 import Connection
 def initialize_audit_schema(connection: Connection):
     connection.execute('''CREATE TABLE IF NOT EXISTS audit_workflow_runs (
         job_id TEXT PRIMARY KEY REFERENCES job_runs(job_id) ON DELETE CASCADE,
-        snapshot_json TEXT NOT NULL, summary_json TEXT, report_html TEXT)''')
+        snapshot_json TEXT NOT NULL, summary_ref TEXT, export_ref TEXT)''')
     connection.execute('''CREATE TABLE IF NOT EXISTS audit_upstream_records (
         job_id TEXT NOT NULL REFERENCES audit_workflow_runs(job_id) ON DELETE CASCADE,
         sample_id TEXT NOT NULL, ordinal INTEGER NOT NULL, record_json TEXT NOT NULL,
@@ -39,14 +39,14 @@ def initialize_audit_schema(connection: Connection):
         job_id TEXT PRIMARY KEY REFERENCES audit_workflow_runs(job_id) ON DELETE CASCADE,
         session_id TEXT NOT NULL UNIQUE, session_created INTEGER NOT NULL DEFAULT 0,
         state TEXT NOT NULL DEFAULT 'PENDING',
-        result_json TEXT, error TEXT)""")
+        result_ref TEXT, error TEXT)""")
     connection.execute("""CREATE TABLE IF NOT EXISTS audit_report_commits (
         job_id TEXT NOT NULL REFERENCES audit_report_runs(job_id) ON DELETE CASCADE,
-        commit_key TEXT NOT NULL, submission_json TEXT NOT NULL,
+        commit_key TEXT NOT NULL, submission_ref TEXT NOT NULL,
         PRIMARY KEY(job_id,commit_key))""")
     connection.execute('''CREATE TABLE IF NOT EXISTS audit_report_drafts (
         job_id TEXT PRIMARY KEY REFERENCES audit_report_runs(job_id) ON DELETE CASCADE,
-        revision INTEGER NOT NULL, fields_json TEXT NOT NULL)''')
+        revision INTEGER NOT NULL, fields_ref TEXT NOT NULL)''')
     connection.execute('''CREATE TABLE IF NOT EXISTS audit_observation_notes (
         job_id TEXT NOT NULL REFERENCES audit_workflow_runs(job_id) ON DELETE CASCADE,
         session_id TEXT NOT NULL, ordinal INTEGER NOT NULL, note_json TEXT NOT NULL,
@@ -98,3 +98,6 @@ def initialize_audit_schema(connection: Connection):
         evidence_id TEXT NOT NULL, PRIMARY KEY(job_id,call_id,evidence_id))''')
     connection.execute('CREATE INDEX IF NOT EXISTS idx_audit_master_read_call ON audit_master_reads(call_id)')
     connection.execute('CREATE INDEX IF NOT EXISTS idx_audit_master_media_call ON audit_master_media_deliveries(call_id)')
+
+    from iad_core.storage.report_artifacts import ReportArtifacts
+    ReportArtifacts(connection.execute('PRAGMA database_list').fetchone()[2]).migrate(connection)

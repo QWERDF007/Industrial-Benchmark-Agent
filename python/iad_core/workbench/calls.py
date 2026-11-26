@@ -138,6 +138,21 @@ class ModelCalls:
             _active.reset(token)
 
     @staticmethod
+    def wait(seconds: float) -> None:
+        binding = _active.get()
+        checkpoint = binding[2] if binding else None
+        if checkpoint is None:
+            time.sleep(seconds)
+            return
+        deadline = time.monotonic() + seconds
+        while True:
+            checkpoint()
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                return
+            time.sleep(min(remaining, 0.25))
+
+    @staticmethod
     @contextmanager
     def exchange(client: httpx.Client, request: httpx.Request, operation: Literal['tokenize', 'generate'], schema_name: str, *, stream: bool = False):
         binding = _active.get()

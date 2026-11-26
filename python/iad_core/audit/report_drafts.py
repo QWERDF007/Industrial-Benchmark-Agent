@@ -41,8 +41,8 @@ class AuditReportDrafts:
 
     def read(self, run_id: str) -> AuditReportDraft:
         with self.db.connection() as connection:
-            row = connection.execute('SELECT revision,fields_json FROM audit_report_drafts WHERE job_id=?', (run_id,)).fetchone()
-        return AuditReportDraft(revision=row[0], fields=json.loads(row[1])) if row else AuditReportDraft(revision=0, fields={})
+            row = connection.execute('SELECT revision,fields_ref FROM audit_report_drafts WHERE job_id=?', (run_id,)).fetchone()
+        return AuditReportDraft(revision=row[0], fields=json.loads(self.db.report_artifacts.read(run_id,row[1]))) if row else AuditReportDraft(revision=0, fields={})
 
     def save(self, run_id: str, request: dict) -> AuditReportDraft:
         update = AuditReportDraftUpdate.model_validate(request)
@@ -66,8 +66,8 @@ class AuditReportDrafts:
             if current.revision != update.base_revision:
                 raise ValueError('报告草稿版本已变化，请重读后提交')
             result = AuditReportDraft(revision=current.revision+1, fields=current.fields | changes)
-            connection.execute('INSERT INTO audit_report_drafts VALUES(?,?,?) ON CONFLICT(job_id) DO UPDATE SET revision=excluded.revision,fields_json=excluded.fields_json',
-                (run_id, result.revision, json.dumps(result.fields, ensure_ascii=False)))
+            connection.execute('INSERT INTO audit_report_drafts VALUES(?,?,?) ON CONFLICT(job_id) DO UPDATE SET revision=excluded.revision,fields_ref=excluded.fields_ref',
+                (run_id, result.revision, self.db.report_artifacts.put(run_id,json.dumps(result.fields, ensure_ascii=False))))
         return result
 
     def finalize(self, run_id: str, request: dict):

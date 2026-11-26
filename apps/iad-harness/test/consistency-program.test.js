@@ -367,3 +367,29 @@ test('cancelling between a failure notice and its write returns the cancelled st
     assert.equal(anchor.state,'CANCELLED');assert.equal(anchor.result,null);
   }finally{release.resolve();await fixture.close();}
 });
+
+test('a temporary HTTP 429 retries the same pair and completes both linked images',{timeout:45000},async()=>{
+  let requests=0;
+  const fixture=await createConsistencyAgentHost({candidateCount:1,withSimilarCandidate:true,
+    annotatedCandidates:true,featureGroupSize:2,onGeneration:async(body,response)=>{
+      if(++requests===1){
+        response.writeHead(429,{'Content-Type':'application/json','Retry-After':'1'});
+        response.end(JSON.stringify({error:{message:'Upstream rate limit exceeded, please retry later'}}));
+      }
+    }});
+  try{
+    const job=await fixture.scheduler.start({submission_id:randomUUID(),dataset_ids:[fixture.datasetId]});
+    await fixture.scheduler.whenIdle();
+    const status=await fixture.bridge.execute('analysis_status',{run_id:job.run_id});
+    assert.equal(status.status,'COMPLETED');
+    assert.equal(status.completed,2);assert.equal(status.failed,0);
+    assert.equal(requests,2);
+    const calls=status.model_calls.filter(call=>call.operation==='generate');
+    assert.equal(calls.length,2);
+    assert.equal(calls.filter(call=>call.http_status===429).length,1);
+    assert.equal(calls.filter(call=>call.http_status===200&&!call.error).length,1);
+    const {anchors}=await fixture.bridge.execute('consistency_agent_anchors',{run_id:job.run_id});
+    assert.ok(anchors.every(anchor=>anchor.state==='COMPLETED'&&anchor.attempt===1));
+    assert.deepEqual(fixture.errors,[]);
+  }finally{await fixture.close();}
+});

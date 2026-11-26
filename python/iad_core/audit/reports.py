@@ -94,7 +94,7 @@ class AuditReports:
         with self.db.connection() as connection:
             latest = connection.execute('SELECT revision,submission_json FROM audit_global_versions WHERE job_id=? ORDER BY revision DESC LIMIT 1',(run_id,)).fetchone()
         return AuditReportSession(revision=latest[0] if latest else 0,discoveries=json.loads(latest[1])['discoveries'] if latest else [],job_id=run_id,session_id=row['session_id'],session_created=bool(row['session_created']),state=row['state'],
-            result=json.loads(row['result_json']) if row['result_json'] else None,error=row['error'])
+            result=json.loads(self.db.report_artifacts.read(run_id, row['result_ref'])) if row['result_ref'] else None,error=row['error'])
 
     def discovery(self, run_id: str, query: dict) -> dict:
         from iad_core.audit.discoveries import AuditDiscoveries
@@ -204,10 +204,10 @@ class AuditReports:
         canonical = submission.model_dump_json(exclude_computed_fields=True)
         current = self.session(run_id)
         with self.db.connection() as connection:
-            saved = connection.execute('SELECT submission_json FROM audit_report_commits WHERE job_id=? AND commit_key=?',
+            saved = connection.execute('SELECT submission_ref FROM audit_report_commits WHERE job_id=? AND commit_key=?',
                 (run_id,submission.commit_key)).fetchone()
         if saved:
-            if json.loads(saved[0]) != json.loads(canonical):
+            if json.loads(self.db.report_artifacts.read(run_id, saved[0])) != json.loads(canonical):
                 raise ValueError('同一报告提交键不能用于不同内容')
             return current
         if current.state!='RUNNING' or AuditBatches(self.state).begin(run_id) is not None or AuditBatches(self.state).rechecks(run_id):
@@ -289,8 +289,8 @@ class AuditReports:
                 saved_draft = connection.execute('SELECT revision FROM audit_report_drafts WHERE job_id=?', (run_id,)).fetchone()
                 if saved_draft is None or saved_draft[0] != draft_revision:
                     raise ValueError('报告草稿版本已变化，请重读后定稿')
-            connection.execute('INSERT INTO audit_report_commits VALUES(?,?,?)',(run_id,submission.commit_key,canonical))
-            connection.execute("UPDATE audit_report_runs SET result_json=?,state='COMPLETED',error=NULL WHERE job_id=?",(stored,run_id))
+            connection.execute('INSERT INTO audit_report_commits VALUES(?,?,?)',(run_id,submission.commit_key,self.db.report_artifacts.put(run_id,canonical)))
+            connection.execute("UPDATE audit_report_runs SET result_ref=?,state='COMPLETED',error=NULL WHERE job_id=?",(self.db.report_artifacts.put(run_id,stored),run_id))
         return self.session(run_id)
 
     def evidence(self, run_id: str, sample_id: str, evidence_id: str):
@@ -314,7 +314,7 @@ class AuditReports:
         from iad_core.audit.queries import AuditQueries
         from iad_core.workbench.audit_html import AuditHtmlReport
         with nullcontext(connection) if connection is not None else self.db.connection() as connection:
-            row = connection.execute('SELECT report_html FROM audit_workflow_runs WHERE job_id=?',(run_id,)).fetchone()
+            row = connection.execute('SELECT export_ref FROM audit_workflow_runs WHERE job_id=?',(run_id,)).fetchone()
             if row and row[0] is not None:
                 return
             queries = AuditQueries(self.db)
@@ -324,6 +324,8 @@ class AuditReports:
             if report.status in ('PENDING','RUNNING'):
                 raise ValueError('作业尚未结束，不能生成最终报告')
             report = report.model_copy(update={'export_ready':True})
-            html = AuditHtmlReport(queries).render(run_id,report=report)['html']
-            connection.execute('UPDATE audit_workflow_runs SET summary_json=?,report_html=? WHERE job_id=?',
-                (report.model_dump_json(exclude_computed_fields=True),html,run_id))
+            artifacts = self.db.report_artifacts
+            html_ref = AuditHtmlReport(queries).export(run_id, report=report)
+            summary_ref = artifacts.put(run_id, report.model_dump_json(exclude_computed_fields=True))
+            connection.execute('UPDATE audit_workflow_runs SET summary_ref=?,export_ref=? WHERE job_id=?',
+                (summary_ref,html_ref,run_id))

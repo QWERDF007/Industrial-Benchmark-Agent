@@ -563,3 +563,42 @@ def test_no_knowledge_commit_feedback_identifies_the_empty_allowed_check_ids(nat
     with pytest.raises(ValueError,match=r'check_id=\[\]'):
         save_image(jobs,run,sample,check_assessments=[generic_check])
     assert save_image(jobs,run,sample).check_assessments == []
+
+
+def test_report_files_hold_json_and_stream_original_images_outside_database(native_audit):
+    import base64
+    import json
+    from pathlib import Path
+    from iad_core.audit.reports import AuditReports
+    from iad_core.audit.queries import AuditQueries
+    jobs,dataset_id,upstream,role=native_audit
+    run_id=jobs.start(dict(submission_id=str(uuid4()),subset_ids=[dataset_id],consistency_job_id=upstream),agent=role)['run_id']
+    samples=jobs.samples(run_id)
+    for index,sample in enumerate(samples):
+        save_image(jobs,run_id,sample,['F1'] if index==0 else [])
+    discovery=dict(group_id='G',kind='quality_issue',dimension='annotation_quality',status='supported',title='标注遗漏',
+        description='需人工复核。',visual_signature='主体可见边缘',annotation_relation='覆盖不确定',scope='已审范围',
+        support_refs=[dict(sample_id=samples[0].sample_id,result_revision=1,kind='finding',index=0)],
+        representatives=[dict(sample_id=samples[0].sample_id,role='representative',reason='代表性原图。')])
+    publish_batch(jobs,run_id,[discovery])
+    reports=AuditReports(jobs.db);reports.begin(run_id)
+    reports.commit(run_id,report_submission(discovery_ids=['G']))
+    assert jobs.finish(run_id)['status']=='COMPLETED'
+    exported=AuditQueries(jobs.db).export(run_id)
+    assert 'html' not in exported
+    payload=json.loads(Path(exported['path']).read_text().split('<script id="audit-report-data" type="application/json">')[1].split('</script>')[0])
+    summary=json.loads(Path(exported['summary_path']).read_text())
+    assert summary['status']=='COMPLETED'
+    assert summary['total_samples']==6
+    assert 'data:image/' not in json.dumps(summary)
+    with jobs.db.connection() as connection:
+        assert {'summary_json','report_html'}.isdisjoint(row[1] for row in connection.execute('pragma table_info(audit_workflow_runs)'))
+        assert 'result_json' not in {row[1] for row in connection.execute('pragma table_info(audit_report_runs)')}
+    assert payload['report']['conclusion']==summary['conclusion']
+    from iad_core.evidence.images import EvidenceImages
+    report=AuditQueries(jobs.db).report(run_id)
+    for group in report.evidence_groups.values():
+        for item in group:
+            url=payload['images'][item.image.sha256]
+            assert base64.b64decode(url.split(',',1)[1])==Path(EvidenceImages(jobs.db.db_path).path(item.image)).read_bytes()
+    assert payload['images']

@@ -120,13 +120,13 @@ class AuditQualityReports:
         from iad_core.workbench.audit_html import AuditHtmlReport
 
         with self.db.connection() as connection:
-            original = connection.execute('SELECT r.result_json,w.snapshot_json,j.status FROM audit_report_runs r '
+            original = connection.execute('SELECT r.result_ref,w.snapshot_json,j.status FROM audit_report_runs r '
                 'JOIN audit_workflow_runs w USING(job_id) JOIN job_runs j USING(job_id) WHERE r.job_id=?', (run_id,)).fetchone()
         if original is None or original['status'] != 'COMPLETED':
             raise ValueError('只能重新计算已完成的评分报告')
         if json.loads(original['snapshot_json']).get('quality_score_version') != QUALITY_SCORE_VERSION:
             raise ValueError('历史评分观察保持冻结，新规则请新建审计作业')
-        stored = AuditStoredReport.model_validate_json(original['result_json'])
+        stored = AuditStoredReport.model_validate_json(self.db.report_artifacts.read(run_id,original['result_ref']))
         if stored.quality_score is None:
             raise ValueError('历史审计没有完整评分观察，不追加评分')
         preview = self.preview(run_id, stored.quality_assessment)
@@ -135,17 +135,17 @@ class AuditQualityReports:
         stored = stored.model_copy(update={'quality_score':preview.score, 'quality_assessment':preview.assessment})
         queries = AuditQueries(self.db)
         report = AuditPresentation(queries).report(run_id, quality_score=preview.score).model_copy(update={'export_ready':True})
-        html = AuditHtmlReport(queries).render(run_id, report=report)['html']
+        html_ref = AuditHtmlReport(queries).export(run_id, report=report)
         with self.db.connection() as connection:
             connection.execute('BEGIN IMMEDIATE')
             current = connection.execute('SELECT status FROM job_runs WHERE job_id=?', (run_id,)).fetchone()
             if current is None or current['status'] != 'COMPLETED':
                 raise ValueError('作业状态已变化，未更新评分')
-            result = connection.execute('UPDATE audit_report_runs SET result_json=? WHERE job_id=? AND result_json=?',
-                (stored.model_dump_json(exclude_computed_fields=True), run_id, original['result_json']))
+            result = connection.execute('UPDATE audit_report_runs SET result_ref=? WHERE job_id=? AND result_ref=?',
+                (self.db.report_artifacts.put(run_id,stored.model_dump_json(exclude_computed_fields=True)), run_id, original['result_ref']))
             workflow = connection.execute("UPDATE audit_workflow_runs SET snapshot_json=json_set(snapshot_json,'$.quality_score_version',?),"
-                'summary_json=?,report_html=? WHERE job_id=? AND snapshot_json=?',
-                (QUALITY_SCORE_VERSION, report.model_dump_json(exclude_computed_fields=True), html, run_id, original['snapshot_json']))
+                'summary_ref=?,export_ref=? WHERE job_id=? AND snapshot_json=?',
+                (QUALITY_SCORE_VERSION, self.db.report_artifacts.put(run_id,report.model_dump_json(exclude_computed_fields=True)), html_ref, run_id, original['snapshot_json']))
             if result.rowcount != 1 or workflow.rowcount != 1:
                 raise ValueError('评分输入已变化，未更新评分')
         return preview.score

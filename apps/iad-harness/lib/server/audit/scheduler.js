@@ -92,11 +92,15 @@ export class AuditWorkflowScheduler {
         const session = await this.bridge.execute('audit_agent_report_state', { run_id: runId });
         const location = await this.bridge.execute('audit_agent_session_location', { session_id: session.session_id });
         const directory = path.dirname(auditSessionPath(this.dataRoot, location));
-        const summary = await this.bridge.execute('audit_job_report', { run_id: runId });
         const report = await this.bridge.execute('audit_job_export', { run_id: runId });
         await fs.mkdir(directory, { recursive: true });
-        await fs.writeFile(path.join(directory, 'summary.json'), JSON.stringify(summary, null, 2) + '\n');
-        await fs.writeFile(path.join(directory, 'report.html'), report.html);
+        for (const [name, source] of [['summary.json', report.summary_path], ['report.html', report.path]]) {
+            const destination = path.join(directory, name);
+            const temporary = destination + '.tmp';
+            await fs.rm(temporary, { force: true });
+            await fs.symlink(source, temporary);
+            await fs.rename(temporary, destination);
+        }
     }
     async cancel(runId) {
         const task = this.tasks.get(runId);

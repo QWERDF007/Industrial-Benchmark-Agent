@@ -7,14 +7,14 @@ from typing import Generic, List, Optional, Type, TypeVar
 import httpx
 from openai.lib._pydantic import to_strict_json_schema
 from pydantic import BaseModel, Field, ValidationError, computed_field
-from tenacity import retry, retry_if_exception_type, stop_after_attempt, wait_exponential
 from iad_core.evidence.images import PreparedImage, PreparedImageBundle
 from iad_core.advisory.output_validation import REPAIRABLE_OUTPUT
 from iad_core.workbench.calls import ModelCalls
-from iad_core.workbench.completion import CompletionResponse, ModelOutputError, RetryableModelError, raise_for_model_status
+from iad_core.workbench.completion import CompletionResponse, ModelOutputError, raise_for_model_status
 from iad_core.workbench.prompt_text import RESPONSE_FORMAT_INSTRUCTION, RESPONSE_SCHEMA_SLOT
 from iad_core.workbench.model_profile import ModelProfile
 from iad_core.workbench.responses import ResponsesProtocol
+from iad_core.workbench.model_retry import retry_model_request
 
 T = TypeVar("T", bound=BaseModel)
 
@@ -216,9 +216,7 @@ class VlmClient:
                 plan = self.plan(plan.response_type, plan.instruction, list(plan.images), plan.body['model'],
                     plan.output_reserve, context=plan.context, correction=error, system_prompt=plan.system_prompt)
 
-    @retry(retry=retry_if_exception_type((RetryableModelError, httpx.NetworkError,
-        httpx.RemoteProtocolError, httpx.TimeoutException)), stop=stop_after_attempt(3),
-        wait=wait_exponential(multiplier=1, max=2), reraise=True)
+    @retry_model_request
     def generate_once(self, plan: GenerationRequest[T]) -> T:
         response_type = plan.response_type
         request = self.client.build_request('POST', self.endpoint,

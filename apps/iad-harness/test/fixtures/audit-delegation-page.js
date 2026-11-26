@@ -76,7 +76,7 @@ export async function verifyAuditDelegationPage(runtime,data,job,root){
     await driver.wait(()=>driver.executeScript('return innerWidth===390'),5000);
     assert.ok(await driver.executeScript('return document.documentElement.scrollWidth<=innerWidth+1'));
     const html=await runtime.bridge.execute('audit_job_export',{run_id:job.run_id});
-    const filename=path.join(root,'offline-report.html');await fs.writeFile(filename,html.html);
+    const filename=path.join(root,'offline-report.html');await fs.copyFile(html.path,filename);
     await driver.get(pathToFileURL(filename).href);await element('[data-audit-topic="coverage"] .iad-audit-gallery');
     assert.equal((await driver.findElements(By.css('a[href^="#audit-"],table:not([data-consistency-definitions]),[data-audit-case]'))).length,0);
     await driver.wait(()=>driver.executeScript('return [...document.querySelectorAll("#audit-report img")].every(i=>i.complete&&i.src.startsWith("data:"))'),10000);

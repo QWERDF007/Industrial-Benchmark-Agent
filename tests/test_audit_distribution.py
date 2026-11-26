@@ -1,3 +1,4 @@
+from pathlib import Path
 import json
 from uuid import uuid4
 
@@ -132,18 +133,24 @@ def test_report_and_export_share_the_tools_precomputed_filter_results(distributi
     jobs.cancel(run_id)
     AuditReports(jobs.db).finalize(run_id)
     exported = queries.export(run_id)
-    payload = json.loads(exported['html'].split('<script id="audit-report-data" type="application/json">')[1].split('</script>')[0])
+    payload = json.loads(Path(exported['path']).read_text().split('<script id="audit-report-data" type="application/json">')[1].split('</script>')[0])
     assert payload['report']['data_distribution'] == report.data_distribution.model_dump(mode='json')
 
     with jobs.db.connection() as connection:
-        connection.execute("UPDATE audit_workflow_runs SET summary_json=json_remove(summary_json,'$.data_distribution.category_area_samples') WHERE job_id=?", (run_id,))
+        reference=connection.execute('SELECT summary_ref FROM audit_workflow_runs WHERE job_id=?',(run_id,)).fetchone()[0]
+        summary=json.loads(jobs.db.report_artifacts.read(run_id,reference))
+        summary['data_distribution'].pop('category_area_samples',None)
+        connection.execute('UPDATE audit_workflow_runs SET summary_ref=? WHERE job_id=?',(jobs.db.report_artifacts.put(run_id,json.dumps(summary)),run_id))
     assert queries.report(run_id).data_distribution == report.data_distribution
-    assert queries.export(run_id)['html'] == exported['html']
+    assert Path(queries.export(run_id)['path']).read_text() == Path(exported['path']).read_text()
 
     with jobs.db.connection() as connection:
-        connection.execute("UPDATE audit_workflow_runs SET summary_json=json_remove(summary_json,'$.data_distribution') WHERE job_id=?", (run_id,))
+        reference=connection.execute('SELECT summary_ref FROM audit_workflow_runs WHERE job_id=?',(run_id,)).fetchone()[0]
+        summary=json.loads(jobs.db.report_artifacts.read(run_id,reference))
+        summary.pop('data_distribution',None)
+        connection.execute('UPDATE audit_workflow_runs SET summary_ref=? WHERE job_id=?',(jobs.db.report_artifacts.put(run_id,json.dumps(summary)),run_id))
     assert queries.report(run_id).data_distribution == report.data_distribution
-    assert queries.export(run_id)['html'] == exported['html']
+    assert Path(queries.export(run_id)['path']).read_text() == Path(exported['path']).read_text()
 
 
 def test_saved_reports_refresh_dimension_bins_from_frozen_instances(distribution_audit):
@@ -155,20 +162,20 @@ def test_saved_reports_refresh_dimension_bins_from_frozen_instances(distribution
     jobs.cancel(run_id)
     AuditReports(jobs.db).finalize(run_id)
     expected = queries.report(run_id)
-    original_html = queries.export(run_id)['html']
+    original_html = Path(queries.export(run_id)['path']).read_text()
     prefix, _, content = original_html.partition('<script id="audit-report-data" type="application/json">')
     original_payload, _, runtime = content.partition('</script>')
     retained_images = json.loads(original_payload)['images']
     with jobs.db.connection() as connection:
-        saved = json.loads(connection.execute('SELECT summary_json FROM audit_workflow_runs WHERE job_id=?', (run_id,)).fetchone()[0])
+        saved = json.loads(jobs.db.report_artifacts.read(run_id, connection.execute('SELECT summary_ref FROM audit_workflow_runs WHERE job_id=?', (run_id,)).fetchone()[0]))
         for view in saved['data_distribution']['slices']:
             view['heatmaps']['box_dimensions'] = {'x_edges': [0, 100], 'y_edges': [0, 100], 'cells': [[0, 0, 999]]}
         stale_html = prefix + '<script id="audit-report-data" type="application/json">' + json.dumps({'report': saved, 'images': retained_images}) + '</script>' + runtime
-        connection.execute('UPDATE audit_workflow_runs SET summary_json=?,report_html=? WHERE job_id=?', (json.dumps(saved), stale_html, run_id))
+        connection.execute('UPDATE audit_workflow_runs SET summary_ref=?,export_ref=? WHERE job_id=?', (jobs.db.report_artifacts.put(run_id,json.dumps(saved)), jobs.db.report_artifacts.put(run_id,stale_html,'html'), run_id))
     refreshed = queries.report(run_id)
     assert refreshed.data_distribution == expected.data_distribution
     assert refreshed.quality_score == expected.quality_score
-    exported = queries.export(run_id)['html']
+    exported = Path(queries.export(run_id)['path']).read_text()
     payload = json.loads(exported.split('<script id="audit-report-data" type="application/json">')[1].split('</script>')[0])
     assert payload['report']['data_distribution'] == expected.data_distribution.model_dump(mode='json')
     assert payload['images'] == retained_images

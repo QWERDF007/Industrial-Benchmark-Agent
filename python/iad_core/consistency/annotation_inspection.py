@@ -16,7 +16,16 @@ from iad_core.evidence.images import PreparedImageBundle
 ReviewIssue = create_model('ReviewIssue', __base__=AnalysisModel, **{
     name: (field.annotation, field) for name, field in BboxAnnotationIssue.model_fields.items() if name != 'media_ids'})
 
-REVIEW_ISSUES = {kind: create_model('ReviewIssue_' + kind, __base__=ReviewIssue,
+
+class ContentReviewIssue(ReviewIssue):
+    coverage_effect: Literal['material_change'] = Field(
+        description=BboxAnnotationIssue.model_fields['coverage_effect'].description)
+    coverage_reason: NonBlankText = Field(
+        description=BboxAnnotationIssue.model_fields['coverage_reason'].description)
+
+
+REVIEW_ISSUES = {kind: create_model('ReviewIssue_' + kind,
+    __base__=ContentReviewIssue if kind in ('missing_content', 'extra_content') else ReviewIssue,
     type=(Literal[kind], ...),
     main_annotation_ids=(list[str], Field(default_factory=list, min_length=counts.main[0], max_length=counts.main[1])),
     candidate_annotation_ids=(list[str], Field(default_factory=list, min_length=counts.candidate[0], max_length=counts.candidate[1])),

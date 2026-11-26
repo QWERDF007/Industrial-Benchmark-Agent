@@ -13,6 +13,9 @@ export class ConsistencySummary {
     }
     async run(runId, snapshot, signal) {
         const identity = { run_id: runId };
+        const existing = await this.bridge.execute('audit_agent_report_state', identity, signal);
+        if (existing.state === 'COMPLETED')
+            return;
         const input = await this.bridge.execute('audit_consistency_prepare', identity, signal);
         const { profile, native_profile } = snapshot.agent;
         if (!profile?.model_id || !native_profile)

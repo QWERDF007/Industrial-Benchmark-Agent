@@ -37,7 +37,7 @@ def merged_annotation_pair(dataset, tmp_path):
 
 
 @pytest.mark.parametrize('protocol', ['openai-completions', 'openai-responses'])
-@pytest.mark.parametrize('invalid_first', [False, True])
+@pytest.mark.parametrize('invalid_first', [False, 'objects', 'coverage'])
 def test_annotation_schema_enforces_real_object_counts_and_merge_direction(merged_annotation_pair, protocol, invalid_first, record_property):
     runtime, checks, run_id, anchor = merged_annotation_pair
     requests = []
@@ -60,6 +60,13 @@ def test_annotation_schema_enforces_real_object_counts_and_merge_direction(merge
         items = review['properties']['issues']['items']
         assert 'anyOf' in items, '模型输出合同须按差异类型约束两侧对象数量'
         variants = {resolve(item)['properties']['type'].get('const'): resolve(item) for item in items['anyOf']}
+        for kind in ('missing_content', 'extra_content'):
+            coverage = variants[kind]
+            assert coverage['properties']['coverage_effect'].get('const') == 'material_change', (
+                '内容增减问题的模型合同必须拒绝覆盖不变的矛盾结论')
+            assert {'coverage_effect', 'coverage_reason'} <= set(coverage['required'])
+            assert coverage['properties']['coverage_reason']['type'] == 'string'
+            assert coverage['properties']['coverage_reason']['minLength'] == 1
         assert 'split' not in variants, '主图只有一个标注时，不能输出主图拆分'
         merge = variants['merge']['properties']
         assert merge['main_annotation_ids']['minItems'] == merge['main_annotation_ids']['maxItems'] == 1
@@ -78,8 +85,12 @@ def test_annotation_schema_enforces_real_object_counts_and_merge_direction(merge
             'limitations': [], 'disputed_regions': [], 'disputed_windows': []}}}
         if invalid_first and len(requests) == 1:
             issue = answer['reviews'][candidate]['issues'][0]
-            issue['type'] = 'split'
-            issue['same_main_object_as'] = [{'candidate_id': candidate, 'annotation_ids': [candidate + '_a0']}]
+            if invalid_first == 'coverage':
+                issue.update(type='extra_content', coverage_effect='unchanged',
+                    coverage_reason='两侧实际覆盖相同，只是分段方式不同。')
+            else:
+                issue['type'] = 'split'
+                issue['same_main_object_as'] = [{'candidate_id': candidate, 'annotation_ids': [candidate + '_a0']}]
         elif invalid_first:
             correction = messages[-1]['content']
             correction = correction if isinstance(correction, str) else correction[0]['text']

@@ -1,3 +1,4 @@
+from pathlib import Path
 from uuid import uuid4
 
 from iad_core.workbench.module_settings import ModuleSettings
@@ -434,10 +435,10 @@ def test_historical_reports_are_read_only_frozen_artifacts(native_audit):
     snapshot['schema_version']=3
     html='<html><body>冻结历史报告原文</body></html>'
     with jobs.db.connection() as connection:
-        connection.execute('UPDATE audit_workflow_runs SET snapshot_json=?,summary_json=?,report_html=? WHERE job_id=?',
-            (json.dumps(snapshot),json.dumps(summary),html,run_id))
+        connection.execute('UPDATE audit_workflow_runs SET snapshot_json=?,summary_ref=?,export_ref=? WHERE job_id=?',
+            (json.dumps(snapshot),jobs.db.report_artifacts.put(run_id,json.dumps(summary)),jobs.db.report_artifacts.put(run_id,html,'html'),run_id))
     assert queries.report(run_id).archived is True
-    assert queries.export(run_id)['html']==html
+    assert Path(queries.export(run_id)['path']).read_text()==html
     assert queries.samples(AuditSampleQuery(run_id=run_id)).archived is True
     with pytest.raises(ValueError,match='历史|归档'):
         jobs.resume(run_id)

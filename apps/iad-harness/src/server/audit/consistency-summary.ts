@@ -1,7 +1,7 @@
 import {SessionId} from '@deepseek-ai/dsh-session';
 import {MessageId} from '@deepseek-ai/dsh-llm';
 import * as piAi from '@deepseek-ai/dsh-llm-pi-ai';
-import type {AuditWorkflowSnapshot} from '../../shared/domain.generated.js';
+import type {AuditReportSession,AuditWorkflowSnapshot} from '../../shared/domain.generated.js';
 import type {PythonBridge} from '../python-bridge/index.js';
 import type {NativeProviders} from '../models/providers.js';
 import type {JobSessionHost} from '../sessions/host.js';
@@ -12,6 +12,8 @@ export class ConsistencySummary {
 
   async run(runId:string,snapshot:AuditWorkflowSnapshot,signal:AbortSignal):Promise<void> {
     const identity={run_id:runId};
+    const existing=await this.bridge.execute<AuditReportSession>('audit_agent_report_state',identity,signal);
+    if(existing.state==='COMPLETED')return;
     const input=await this.bridge.execute<{session_id:string;context:unknown;response_schema:unknown}>('audit_consistency_prepare',identity,signal);
     const {profile,native_profile}=snapshot.agent;
     if(!profile?.model_id||!native_profile)throw new Error('缺少冻结模型配置');

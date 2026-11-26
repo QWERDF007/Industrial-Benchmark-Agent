@@ -10,6 +10,8 @@ class JobArtifacts:
 
     def __init__(self, db_path: str):
         self.root = Path(db_path).resolve().parent
+        from iad_core.storage.report_artifacts import ReportArtifacts
+        self.reports = ReportArtifacts(db_path)
 
     @staticmethod
     def initialize(connection: Connection) -> None:
@@ -33,5 +35,7 @@ class JobArtifacts:
             for owned in directory.iterdir():
                 if owned.name in retired and owned.is_dir():
                     shutil.rmtree(owned)
+        for run_id in retired:
+            self.reports.remove(run_id)
         connection.executemany('DELETE FROM job_artifact_deletions WHERE run_id=?', [(run_id,) for run_id in retired])
         connection.commit()

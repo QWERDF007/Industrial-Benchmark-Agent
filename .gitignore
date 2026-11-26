@@ -24,6 +24,7 @@ data/uploads/
 *.db-shm
 *.db-wal
 *.calls/
+*.reports/
 *.schema.lock
 *.lock
 python/iad_core/exploration/presets/custom_*.txt

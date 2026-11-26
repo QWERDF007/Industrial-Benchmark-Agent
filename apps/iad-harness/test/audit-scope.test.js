@@ -55,8 +55,8 @@ test('consistency scope makes one text-only request for problems and exports fro
     assert.equal(report.quality_score.dimensions.consistency.score,0);
     assert.equal(report.quality_score.dimensions.diversity.score,100);
     const html=await runtime.bridge.execute('audit_job_export',{run_id:job.run_id});
-    assert.ok(html.html.includes('data:image/png;base64,'));
-    assert.ok(html.html.includes('上游记录存在整图标签冲突'));
+    assert.ok((await fs.readFile(html.path,'utf8')).includes('data:image/png;base64,'));
+    assert.ok((await fs.readFile(html.path,'utf8')).includes('上游记录存在整图标签冲突'));
   }finally{
     await runtime?.dispose();await new Promise(resolve=>server.close(resolve));await fs.rm(root,{recursive:true,force:true});
   }
@@ -104,6 +104,39 @@ test('cancelling a text analysis retains the job and its cancelled report',{time
     assert.equal(report.status,'CANCELLED');
     assert.equal(report.audit_scope,'consistency');
     assert.equal(report.quality_score,null);
-    assert.ok((await runtime.bridge.execute('audit_job_export',{run_id:job.run_id})).html.includes('audit-offline-root'));
+    assert.ok((await fs.readFile((await runtime.bridge.execute('audit_job_export',{run_id:job.run_id})).path,'utf8')).includes('audit-offline-root'));
   }finally{await runtime?.dispose();server.closeAllConnections();await new Promise(resolve=>server.close(resolve));await fs.rm(root,{recursive:true,force:true});}
+});
+
+
+test('retrying report publication reuses the committed consistency analysis',{timeout:60000},async()=>{
+  const root=await fs.mkdtemp(path.join(os.tmpdir(),'iad-audit-publish-retry-'));
+  let calls=0,runtime;
+  const server=http.createServer(async(req,res)=>{
+    const chunks=[];for await(const chunk of req)chunks.push(chunk);calls++;
+    sendSummary(res,JSON.parse(JSON.parse(Buffer.concat(chunks).toString()).messages.at(-1).content));
+  });
+  await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
+  try{
+    const source=JSON.parse(execFileSync(resolvePythonPath(),['apps/iad-harness/test/fixtures/audit_summary_dataset.py',root,path.join(root,'audit.db')],
+      {cwd:findWorkspaceRoot(),env:{...process.env,PYTHONPATH:'python'},encoding:'utf8'}));
+    runtime=await createAuditAgentHost(root,`http://127.0.0.1:${server.address().port}/v1`);
+    const execute=runtime.bridge.execute.bind(runtime.bridge);let fail=true;
+    runtime.bridge.execute=(operation,args,...rest)=>{
+      if(operation==='audit_agent_finish'&&fail){fail=false;args={...args,error:{type:'AuditReportOutputError',message:'publication unavailable'}};}
+      return execute(operation,args,...rest);
+    };
+    const job=await runtime.scheduler.start({submission_id:randomUUID(),subset_ids:[source.dataset_id],consistency_job_id:source.consistency_job_id});
+    await runtime.scheduler.whenIdle();
+    assert.equal((await execute('audit_status',{run_id:job.run_id})).status,'PARTIAL');
+    const committed=await execute('audit_agent_report_state',{run_id:job.run_id});
+    assert.equal(committed.state,'COMPLETED');
+    await runtime.scheduler.resume(job.run_id);await runtime.scheduler.whenIdle();
+    const complete=await execute('audit_status',{run_id:job.run_id});
+    assert.equal(complete.status,'COMPLETED',JSON.stringify(complete));
+    assert.equal(calls,1);
+    assert.deepEqual((await execute('audit_agent_report_state',{run_id:job.run_id})).result,committed.result);
+  }finally{
+    await runtime?.dispose();await new Promise(resolve=>server.close(resolve));await fs.rm(root,{recursive:true,force:true});
+  }
 });

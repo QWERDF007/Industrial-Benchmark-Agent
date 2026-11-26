@@ -122,14 +122,14 @@ class AuditQueries:
 
     def report(self, run_id: str) -> AuditRunReport:
         with self.db.connection() as connection:
-            row=connection.execute('SELECT summary_json FROM audit_workflow_runs WHERE job_id=?',(run_id,)).fetchone()
+            row=connection.execute('SELECT summary_ref FROM audit_workflow_runs WHERE job_id=?',(run_id,)).fetchone()
         if self.state.is_archived(run_id):
             if row[0] is None:
                 raise ValueError('历史作业没有已保存的报告产物')
-            summary=json.loads(row[0])
+            summary=json.loads(self.db.report_artifacts.read(run_id,row[0]))
             return AuditRunReport.model_validate({**{key:value for key,value in summary.items() if key in AuditRunReport.model_fields},'archived':True})
         if row[0]:
-            report = AuditRunReport.model_validate_json(row[0])
+            report = AuditRunReport.model_validate_json(self.db.report_artifacts.read(run_id,row[0]))
             distribution = AuditDistributions(self.state.snapshot(run_id).manifest)
             catalog = distribution.catalog(report.data_distribution)
             return report.model_copy(update={'data_distribution': catalog})
@@ -186,10 +186,10 @@ class AuditQueries:
 
     def export(self, run_id: str) -> dict[str, str]:
         with self.db.connection() as connection:
-            row = connection.execute("SELECT report_html FROM audit_workflow_runs WHERE job_id=?", (run_id,)).fetchone()
-        if row is None or row[0] is None:
+            row = connection.execute("SELECT summary_ref,export_ref FROM audit_workflow_runs WHERE job_id=?", (run_id,)).fetchone()
+        if row is None or row['export_ref'] is None:
             raise ValueError('本作业报告尚未生成')
-        if self.state.is_archived(run_id):
-            return dict(filename=f'audit-{run_id}.html',html=row[0])
         from iad_core.workbench.audit_html import AuditHtmlReport
-        return AuditHtmlReport(self).render(run_id, saved_html=row[0])
+        reference = row['export_ref'] if self.state.is_archived(run_id) else AuditHtmlReport(self).export(run_id)
+        return dict(filename=f'audit-{run_id}.html', path=str(self.db.report_artifacts.path(run_id, reference)),
+            summary_path=str(self.db.report_artifacts.path(run_id, row['summary_ref'])))

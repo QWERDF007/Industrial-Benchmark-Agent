@@ -1,3 +1,4 @@
+from pathlib import Path
 from uuid import uuid4
 
 import pytest
@@ -98,9 +99,9 @@ def test_knowledge_chapter_preserves_selected_entries_and_uses_real_counts_and_o
     if submission_kind == 'frozen':
         import json
         with jobs.db.connection() as connection:
-            frozen = json.loads(connection.execute('SELECT summary_json FROM audit_workflow_runs WHERE job_id=?', (run_id,)).fetchone()[0])
+            frozen = json.loads(jobs.db.report_artifacts.read(run_id, connection.execute('SELECT summary_ref FROM audit_workflow_runs WHERE job_id=?', (run_id,)).fetchone()[0]))
             del frozen['evidence_groups']['knowledge-source:K1']
-            connection.execute('UPDATE audit_workflow_runs SET summary_json=? WHERE job_id=?', (json.dumps(frozen), run_id))
+            connection.execute('UPDATE audit_workflow_runs SET summary_ref=? WHERE job_id=?', (jobs.db.report_artifacts.put(run_id,json.dumps(frozen)), run_id))
         assert 'knowledge-source:K1' not in AuditQueries(jobs.db).report(run_id).evidence_groups
 
 
@@ -117,18 +118,18 @@ def test_completed_report_renders_current_charts_from_frozen_results_without_rea
     assert jobs.finish(run_id)['status'] == 'COMPLETED'
     before = [sample.model_dump_json() for sample in jobs.samples(run_id)]
     with jobs.db.connection() as connection:
-        summary = connection.execute('SELECT summary_json FROM audit_workflow_runs WHERE job_id=?', (run_id,)).fetchone()[0]
-        connection.execute('UPDATE audit_workflow_runs SET report_html=? WHERE job_id=?', ('<p>旧展示</p>', run_id))
+        summary = jobs.db.report_artifacts.read(run_id, connection.execute('SELECT summary_ref FROM audit_workflow_runs WHERE job_id=?', (run_id,)).fetchone()[0])
+        connection.execute('UPDATE audit_workflow_runs SET export_ref=? WHERE job_id=?', (jobs.db.report_artifacts.put(run_id,'<p>旧展示</p>','html'), run_id))
         calls = connection.execute('SELECT count(*) FROM model_calls WHERE run_id=?', (run_id,)).fetchone()[0]
     reports.finalize(run_id)
-    exported = AuditQueries(jobs.db).export(run_id)['html']
+    exported = Path(AuditQueries(jobs.db).export(run_id)['path']).read_text()
     payload = json.loads(exported.split('<script id="audit-report-data" type="application/json">')[1].split('</script>')[0])
     assert payload['report']['conclusion'] == json.loads(summary)['conclusion']
     assert payload['report']['data_distribution']['slices'][0]['image_count'] == 6
     with jobs.db.connection() as connection:
-        assert json.loads(connection.execute('SELECT summary_json FROM audit_workflow_runs WHERE job_id=?', (run_id,)).fetchone()[0]) == json.loads(summary)
+        assert json.loads(jobs.db.report_artifacts.read(run_id, connection.execute('SELECT summary_ref FROM audit_workflow_runs WHERE job_id=?', (run_id,)).fetchone()[0])) == json.loads(summary)
         assert connection.execute('SELECT count(*) FROM model_calls WHERE run_id=?', (run_id,)).fetchone()[0] == calls
-        assert connection.execute('SELECT report_html FROM audit_workflow_runs WHERE job_id=?', (run_id,)).fetchone()[0] == '<p>旧展示</p>'
+        assert jobs.db.report_artifacts.read(run_id,connection.execute('SELECT export_ref FROM audit_workflow_runs WHERE job_id=?', (run_id,)).fetchone()[0]) == '<p>旧展示</p>'
     assert [sample.model_dump_json() for sample in jobs.samples(run_id)] == before
 
 

@@ -113,7 +113,7 @@ class ConsistencyAudit:
                 raise InterruptedError('作业已停止')
             if connection.execute('SELECT state FROM audit_report_runs WHERE job_id=?', (run_id,)).fetchone()[0] == 'COMPLETED':
                 raise ValueError('报告已经提交')
-            connection.execute("UPDATE audit_report_runs SET state='COMPLETED',result_json=?,error=NULL WHERE job_id=?", (stored.model_dump_json(), run_id))
+            connection.execute("UPDATE audit_report_runs SET state='COMPLETED',result_ref=?,error=NULL WHERE job_id=?", (self.db.report_artifacts.put(run_id,stored.model_dump_json()), run_id))
             jobs.record(run_id, [r.summary.anchor_id for r in records], connection=connection,
                 phase='FINALIZING_REPORT', completion_pending=False)
         return AuditReports(self.db).session(run_id)

@@ -205,7 +205,7 @@ class AuditAgentJobs(AuditState):
         if self.is_archived(run_id):
             raise ValueError('历史审计保留查看与导出，请新建作业使用当前审核流程')
         def persist(connection):
-            connection.execute('UPDATE audit_workflow_runs SET summary_json=NULL,report_html=NULL WHERE job_id=?', (run_id,))
+            connection.execute('UPDATE audit_workflow_runs SET summary_ref=NULL,export_ref=NULL WHERE job_id=?', (run_id,))
             connection.execute("UPDATE audit_sample_runs SET state='PENDING' WHERE job_id=? AND state!='COMPLETED'", (run_id,))
             connection.execute("""UPDATE audit_rechecks SET state='PENDING',error=NULL WHERE job_id=?
                 AND state IN ('FAILED','RUNNING') AND rowid IN (
@@ -218,7 +218,7 @@ class AuditAgentJobs(AuditState):
             connection.execute("""UPDATE audit_batches SET state='RECHECKING',review_revision=NULL WHERE job_id=?
                 AND number IN (SELECT batch_number FROM audit_rechecks WHERE job_id=? AND state='PENDING')""",(run_id,run_id))
             if pending or pending_reviews:
-                connection.execute("UPDATE audit_report_runs SET state='PENDING',result_json=NULL,error=NULL WHERE job_id=?",(run_id,))
+                connection.execute("UPDATE audit_report_runs SET state='PENDING',result_ref=NULL,error=NULL WHERE job_id=?",(run_id,))
             else:
                 connection.execute("UPDATE audit_report_runs SET state='PENDING',error=NULL WHERE job_id=? AND state!='COMPLETED'",(run_id,))
         self.jobs.resume_external(run_id,persist=persist)
